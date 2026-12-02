@@ -7,9 +7,41 @@ The pipeline has two halves:
 1. **cad2ascope** ([FRC1076/cad2ascope](https://github.com/FRC1076/cad2ascope), BSD-3) reads the Onshape URDF export. It finds the moving mechanisms (`j_` mates), puts the robot in the WPILib frame, and reduces the meshes.
 2. **cad2mosim** (this repo, GPL-3.0) turns that into MoSim Builder parts. It writes one Collada (`.dae`) model per mechanism, with its origin at the joint, and Unity editor scripts that build the robot prefab with MoSim's own `BuildElevator`, `BuildArm` and `BuildAssembly` components.
 
-Status: **early.** A first spike converted one elevator robot (`tools/mosim_spike.py`). It hasn't been tried in Unity yet. See [docs/findings.md](docs/findings.md).
+Status: **early.** The spike (`tools/mosim_spike.py`) and the Unity builder (`unity/Editor/Cad2MosimRobotBuilder.cs`) have built one elevator robot in a headless Unity 2023.2.22f1 run. Nobody has pressed Play yet. See [docs/findings.md](docs/findings.md).
 
 Built by FRC Team 1076, Pioneer Robotics: PiHi Samurai.
+
+## Try it (elevator robots)
+
+You need a MoSimBuilder working copy and Unity **2023.2.22f1**, the version MoSimBuilder pins. Don't open MoSimBuilder in a newer Unity: it would upgrade the project.
+
+1. Convert the cad2ascope robot folder to MoSim parts:
+
+   ```bash
+   uv run tools/mosim_spike.py <cad2ascope robot folder> <out folder>
+   ```
+
+2. Copy our Unity script into MoSimBuilder. It goes in `Assets/cad2mosim/`, so none of MoSim's own files change:
+
+   ```bash
+   uv run tools/install_into_mosim.py <MoSimBuilder folder>
+   ```
+
+3. Build the robot prefab, headless:
+
+   ```bash
+   PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH ~/.unity/bin/unity run <MoSimBuilder folder> -- -executeMethod Cad2Mosim.Cad2MosimRobotBuilder.BuildFromCommandLine -cad2mosimInput <out folder> -cad2mosimRobot MyRobot -cad2mosimReport report.txt
+   ```
+
+   The `PATH=` part works around a git problem in Unity 2023.2 on Apple-silicon Macs (see [docs/findings.md](docs/findings.md)). The first run imports the whole project and takes several minutes.
+
+   Or open MoSimBuilder in the Editor and use the menu **cad2mosim > Build Robot From Folder...**
+
+   This copies the `.dae` files into `Assets/Resources/Parts/Assembly` as `MyRobot_base.dae` and so on, and writes `Assets/Resources/Robots/Rebuilt/MyRobot.prefab`: a `BuildFrame` drivetrain, the CAD base, and one `BuildElevator` per elevator with its CAD part riding `Stage1`. The report lists the hierarchy and where every part ended up.
+
+4. In the Editor, open the field scene, pick **MyRobot** in the GameManager, and press Play. Keys 1, 2 and 3 (or A, X and Y on a controller) send the elevator to stow, middle and high.
+
+The robot files contain team CAD. Never commit them here or push them to MoSimBuilder.
 
 ## License
 

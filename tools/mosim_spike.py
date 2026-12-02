@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["numpy", "trimesh", "pycollada"]
+# ///
 """Spike: turn a cad2ascope robot folder into Collada (.dae) parts for MoSim Builder.
 
 Writes base.dae (robot frame, origin at ascope_origin) and one .dae per component in that component's own frame,
@@ -8,7 +12,7 @@ into Unity's left-handed frame (+X right, +Y up, +Z forward) by negating X:
 
     file = (Y_wpi, Z_wpi, X_wpi)   ->  Unity after import = (-Y_wpi, Z_wpi, X_wpi) = (right, up, front)
 
-Usage: python mosim_spike.py <robot folder> <out folder>
+Usage: uv run tools/mosim_spike.py <robot folder> <out folder>
 """
 
 import json
