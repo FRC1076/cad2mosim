@@ -1,0 +1,27 @@
+# Team-only files
+private/
+
+# Robot exports and generated parts (they can be large and contain team CAD)
+*.zip
+*.dae
+*.fbx
+*.glb
+out/
+
+# Unity
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+*.unitypackage
+*.ulf
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
