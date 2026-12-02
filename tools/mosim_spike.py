@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["numpy", "trimesh", "pycollada"]
+# dependencies = ["numpy", "scipy", "trimesh", "pycollada"]
 # ///
 """Spike: turn a cad2ascope robot folder into Collada (.dae) parts for MoSim Builder.
 
@@ -16,6 +16,7 @@ Usage: uv run tools/mosim_spike.py <robot folder> <out folder>
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -37,11 +38,29 @@ def load(path: Path) -> trimesh.Scene:
     return trimesh.load(path, force="scene")
 
 
+def name_materials_by_color(text: str) -> str:
+    """trimesh names every Collada material "pbrmaterial", and Unity merges materials that share a name, so the
+    whole robot imports in one color. Name each material after its diffuse color instead (cad_RRGGBB, or
+    cad_RRGGBBAA if see-through): one Unity material per CAD color."""
+    colors = {}
+    for m in re.finditer(r'<effect id="([^"]+)".*?</effect>', text, re.S):
+        c = re.search(r"<diffuse>\s*<color>([^<]*)</color>", m.group(0))
+        if c:
+            rgba = [min(255, max(0, round(float(v) * 255))) for v in c.group(1).split()]
+            colors[m.group(1)] = "cad_" + "".join(f"{v:02X}" for v in (rgba if rgba[3] < 255 else rgba[:3]))
+
+    def rename(m: re.Match) -> str:
+        material_id, old_name, effect_ref, effect_id = m.groups()
+        return f'<material id="{material_id}" name="{colors.get(effect_id, old_name)}">{effect_ref}'
+
+    return re.sub(r'<material id="([^"]+)" name="([^"]*)">(\s*<instance_effect url="#([^"]+)")', rename, text)
+
+
 def write_dae(scene: trimesh.Scene, transform: np.ndarray, out: Path) -> dict:
     s = scene.copy()
     s.apply_transform(transform)
     data = trimesh.exchange.dae.export_collada(list(s.dump(concatenate=False)))
-    text = data.decode() if isinstance(data, bytes) else data
+    text = name_materials_by_color(data.decode() if isinstance(data, bytes) else data)
     out.write_text(text)
     b = s.bounds
     return {"file": out.name, "triangles": int(sum(len(g.faces) for g in s.dump(concatenate=False))),

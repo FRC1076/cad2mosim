@@ -2,6 +2,12 @@
 
 Everything here was read from MoSimBuilder's repository (default branch `Stable`, commit `2c1a4130`, pushed 2026-05-21), found in the first spike, or measured in a headless Unity 2023.2.22f1 run of `unity/Editor/Cad2MosimRobotBuilder.cs` on 2026-12-02. Each item says where it was confirmed. Items marked **unverified** still need someone to press Play.
 
+## Confirmed in Play by Bill (2026-12-02, ElevatorBot, Unity 2023.2.22f1)
+
+- **The robot drives** in Play, and the elevator works. This was after his manual fixes to the first build, which the builder now makes itself (see below).
+- **Keyboard drive:** W, A, S and D move (`LeftStick`), and J and L turn (`RightStick` x). These are the bindings in `Assets/Resources/Controls/Builder.inputactions`.
+- **The Collada import negates X** (the headless measurement below, now also seen in Play).
+
 ## MoSim Builder
 
 - **It's a Unity project, not an app with an importer.** You open it in the Unity Editor and build robots there. It's GPL-3.0 and in beta.
@@ -17,11 +23,13 @@ Everything here was read from MoSimBuilder's repository (default branch `Stable`
   - Put `.dae`, `.fbx` or `.prefab` files in `Assets/Resources/Parts/Assembly`; the docs misspell it "Resouces".
   - `BuildAssembly` lists them in a dropdown and spawns the chosen one with no offset.
   - "Scale Fix" multiplies by 100, for models that arrive in centimeters.
-- **The robot's front is Unity local +Z, and right is +X** (source, `2c1a4130`). In robot-relative mode `SwerveController.cs` sets `fwd` = stick up and `str` = stick right. `GenerateSwerveSetpoints` turns pure `fwd` into module angle `atan2(0, fwd)` = 0°, and `ModuleBehaviour.cs` pushes along the wheel's `transform.forward`, which at 0° is the robot's +Z. Pure `str` gives +90°, which is +X. `BuildFrame` agrees: modules `lf` and `rf` sit at +Z, and `lf` at −X. (BuildFrame's frame-tube names `left`/`right` are swapped against this; they're only labels.) **Unverified in Play:** that pushing the stick forward drives toward the CAD's front.
+- **The robot's front is Unity local +Z, and right is +X** (source, `2c1a4130`). In robot-relative mode `SwerveController.cs` sets `fwd` = stick up and `str` = stick right. `GenerateSwerveSetpoints` turns pure `fwd` into module angle `atan2(0, fwd)` = 0°, and `ModuleBehaviour.cs` pushes along the wheel's `transform.forward`, which at 0° is the robot's +Z. Pure `str` gives +90°, which is +X. `BuildFrame` agrees: modules `lf` and `rf` sit at +Z, and `lf` at −X. (BuildFrame's frame-tube names `left`/`right` are swapped against this; they're only labels.) **Not yet confirmed in Play:** that pushing forward drives toward the CAD's front, with the intake leading.
 - **Where the wheels touch the floor:** BuildFrame puts the swerve modules at y = 0 under `driveTrain`. The default module (`InvertedCorner`) reaches 0.0508 m below its origin, by both renderer and collider bounds (measured in the headless run). So when MoSim's wheels rest on the carpet, the robot root is about 0.05 m above it.
 - **Robot list:** the GameManager lists the prefabs in `Resources/Robots/<season>/` (`LoadMatch.cs`), so the builder writes to `Resources/Robots/Rebuilt/` by default.
 - **BuildAssembly picks its part by name** (`assemblies.selectedName`) from everything in `Resources/Parts/Assembly`. The builder names our files `<robot>_<file>.dae` so two robots' `base.dae` don't collide.
-- **The builders do their work in `Update` with `[ExecuteAlways]`,** which doesn't run in batch mode. The builder script sets their serialized fields, creates `Stage0`/`Stage1` itself (Buildelevator finds stages by name), and spawns each CAD part as the child `Assembly` the way `GeneratePart.run` does. BuildFrame makes `driveTrain`, the modules and the bumpers the first time the prefab is opened in the Editor.
+- **The builders do their work in `Update` with `[ExecuteAlways]`,** which doesn't run in batch mode. The builder script sets their serialized fields, creates `Stage0`/`Stage1` itself (Buildelevator finds stages by name), and spawns each CAD part as the child `Assembly` the way `GeneratePart.run` does. - **The drivetrain has to be generated and saved by the builder** (found in Play by Bill, 2026-12-02). The first builder left BuildFrame's generation to the Editor. The prefab then had no `driveTrain`, `lf`/`rf`/`lr`/`rr`, `ModuleBehaviour` or colliders. Play threw `NullReferenceException` at `SwerveController.cs:83` (Start) and `:199` (FixedUpdate), and the robot couldn't drive. Opening the prefab generated the drivetrain, but Unity didn't mark the prefab dirty, so Save stayed greyed out and Auto Save never wrote it. It only saved after a field was edited.
+- **What the builder does now** (confirmed headless): it calls `Update` on BuildFrame, BuildBumper, BuildAssembly and Buildelevator, then `GeneratePart.run` (by reflection: they're private or protected), until the hierarchy stops changing. That took 4 passes and gave 240 objects. Then it saves with `PrefabUtility.SaveAsPrefabAsset` and reads the file back. The saved ElevatorBot has `driveTrain`, `frameModel`, `bumpers` and `lf`/`rf`/`lr`/`rr`, with 4 `ModuleBehaviour`, 8 `BuildBumper`, 8 `GeneratePart` on the drivetrain and frame, and 72 box, 4 mesh and 8 capsule colliders. Those are the counts in Bill's hand-saved prefab. Reopening the saved prefab and running the builders again adds nothing (240 → 240), because BuildFrame's `Startup` finds the drivetrain and modules by name.
+- **Buildelevator's `Startup` runs when the component is added**, with the default 2 stages and no `Stage` objects. Its first `Update` then makes new `Stage0`/`Stage1` objects next to ours. The builder disables and re-enables the component after creating the stages, so `Startup` finds them. BuildAssembly gets the same treatment so it finds the part we spawned.
 
 ## The first spike (`tools/mosim_spike.py`)
 
@@ -36,8 +44,18 @@ The input is a cad2ascope robot folder: `manifest.json`, `model.glb` and `model_
 - **Heads-up about this robot's CAD:** the elevator part reaches y = 0.647 m, 0.22 m past the base's ±0.42 m. It's like that in cad2ascope's own `model_0.glb` too, so it comes from the export, not from this conversion.
 - **Elevator placement:** a `BuildElevator` with Units Meter, Model off, 1 stage and no carriage. Position (−0.1524, 0.0952, 0.0508), rotation 0, set points 0 to 1.6256 m. The mechanism's `.dae` goes under `Stage1` with no offset.
 - **Checked:** both files read back with trimesh, at the expected size and with their colors: 46 in the base and 18 in the elevator.
+- **Materials (confirmed headless, 2026-12-02):** MoSim renders with URP (`GraphicsSettings` `m_CustomRenderPipeline`). Collada materials import on the built-in Standard shader, which URP draws magenta (seen in Play by Bill). Also, trimesh names every Collada material `pbrmaterial`, and Unity merges materials with the same name, so each file came in with **one** material and the whole robot would be one color. Fixes:
+  - The spike names each material after its diffuse color (`cad_RRGGBB`), so the elevator robot's files now import with 50 and 19 materials.
+  - The builder makes one URP Lit material per imported material in `Assets/cad2mosim/Generated/<robot>/`, with `_BaseColor` set from the imported `_Color`, and remaps the model to them (`ModelImporter.AddRemap`).
+  - The saved-prefab check lists every renderer's shader. For ElevatorBot that's 105 material slots, all `Universal Render Pipeline/Lit`.
 - **Height, measured but unverified in Play:** cad2ascope's floor is y = 0, but MoSim's wheels reach 0.0508 m below the root. So expect the CAD to float about 5 cm above the carpet (about 2.5 cm above its own lowest point, at −0.0254). If Play shows that, lower `CAD Base` and `elevator` by the gap.
-- **Not checked:** the triangle count (about 300,000) in a running game, and colliders, since CAD meshes get none.
+- **Not checked:** the triangle count (about 300,000) in a running game, and colliders on the CAD parts. They get none; the drivetrain and bumpers from BuildFrame carry the robot's colliders.
+
+## Controls
+
+- **Set points find their buttons by action name** (`JointController.cs`: `FindAction(controllerButton.ToString())`). The `A` action is bound to the gamepad's South button **and keyboard `a`**, which is also strafe left. So a set point on pad A fires whenever you strafe left on the keyboard (found in Play by Bill, 2026-12-02). Likewise `I` and `K` are both actions and `RightStick` up/down.
+- **The builder's set points:** Stow on pad **B** (keyboard `b`) and key **1**; Middle on pad X (`x`) and key 2; High on pad Y (`y`) and key 3. None of these collide with W/A/S/D or I/J/K/L.
+- **Wired Xbox Series X|S controller on macOS:** it shows up over USB as VID 1118 (0x045E), PID 2834 (0x0B12), product "Controller", a generic HID gamepad (usage page 1, usage 5) with 19-byte input reports (`ioreg`, 2026-12-02). Input System 1.7.0's macOS Xbox matchers want "Xbox.*Wired Controller" or "Xbox.*Wireless Controller", so the `<Gamepad>` bindings don't apply (reported by Bill). A custom layout would need the button and axis offsets in that 19-byte report, checked by pressing each control. We haven't done that, so there's no layout yet. **Use Bluetooth,** which works unchanged.
 
 ## Unity on the development Mac
 

@@ -16,6 +16,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Generators;
@@ -167,14 +168,9 @@ namespace Cad2Mosim
                 for (int i = 0; i < components.Length; i++)
                     BuildElevatorFor(root, components[i], componentAssets[i]);
 
-                // 4. Save it where MoSim's GameManager looks: Resources/Robots/<season>/.
-                var seasonFolder = $"{RobotsFolder}/{season}";
-                Directory.CreateDirectory(seasonFolder);
-                var prefabPath = $"{seasonFolder}/{robot}.prefab";
-                bool existed = File.Exists(prefabPath);
-                PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out bool ok);
-                if (!ok) throw new Exception("Unity couldn't save " + prefabPath);
-                report.AppendLine($"--- prefab {(existed ? "replaced" : "written")}: {prefabPath} ---");
+                // 4. Let MoSim's builders generate what they normally make in the Editor (drivetrain, modules,
+                //    frame, bumpers), so the saved prefab can drive without being opened and re-saved by hand.
+                RunEditorGeneration(root, report);
 
                 // 5. Report the hierarchy and where everything ended up.
                 report.AppendLine("--- hierarchy (local position / rotation) ---");
@@ -189,8 +185,22 @@ namespace Cad2Mosim
                     ReportBounds($"{c.joint} at {c.travel_m} m", stage1, report);
                     stage1.localPosition = Vector3.zero;
                 }
-                ReportBounds("whole robot (no drivetrain yet)", root.transform, report);
-                ReportFloor(frame, report);
+                ReportBounds("whole robot", root.transform, report);
+                ReportFloor(root, report);
+
+                // 6. Save it where MoSim's GameManager looks: Resources/Robots/<season>/.
+                var seasonFolder = $"{RobotsFolder}/{season}";
+                Directory.CreateDirectory(seasonFolder);
+                var prefabPath = $"{seasonFolder}/{robot}.prefab";
+                bool existed = File.Exists(prefabPath);
+                EditorUtility.SetDirty(root);
+                PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out bool ok);
+                if (!ok) throw new Exception("Unity couldn't save " + prefabPath);
+                AssetDatabase.SaveAssets();
+                report.AppendLine($"--- prefab {(existed ? "replaced" : "written")}: {prefabPath} ---");
+
+                // 7. Read the saved file back and check it has what MoSim needs to play.
+                CheckSavedPrefab(prefabPath, report);
             }
             finally
             {
@@ -213,6 +223,7 @@ namespace Cad2Mosim
             File.Copy(src, dst, true);
             AssetDatabase.ImportAsset(dst, ImportAssetOptions.ForceUpdate);
             var importer = (ModelImporter)AssetImporter.GetAtPath(dst);
+            ApplyUrpMaterials(importer, robot, report);
             report.AppendLine($"part {(existed ? "replaced" : "added")}: {dst}  (useFileScale {importer.useFileScale}, " +
                               $"fileScale {importer.fileScale}, globalScale {importer.globalScale}, " +
                               $"bakeAxisConversion {importer.bakeAxisConversion})");
@@ -240,6 +251,9 @@ namespace Cad2Mosim
             spawned.transform.localPosition = Vector3.zero;
             spawned.transform.localRotation = Quaternion.identity;
             spawned.transform.localScale = Vector3.one;
+            // Re-run OnEnable so GeneratePart.Startup finds the part we just spawned instead of making a second one.
+            assembly.enabled = false;
+            assembly.enabled = true;
         }
 
         static string ElevatorName(PlacementComponent c) => c.joint.StartsWith("j_") ? c.joint.Substring(2) : c.joint;
@@ -262,7 +276,7 @@ namespace Cad2Mosim
 
             var points = new (string name, float point, ControllerInputs pad, KeyboardInputs key)[]
             {
-                ("Stow", 0f, ControllerInputs.A, KeyboardInputs.D1),
+                ("Stow", 0f, ControllerInputs.B, KeyboardInputs.D1), // not A: Builder.inputactions binds keyboard a to A and to strafe left
                 ("Middle", c.travel_m / 2f, ControllerInputs.X, KeyboardInputs.D2),
                 ("High", c.travel_m, ControllerInputs.Y, KeyboardInputs.D3),
             };
@@ -291,6 +305,145 @@ namespace Cad2Mosim
             var holder = new GameObject(c.joint);
             holder.transform.SetParent(elevator.transform.Find("Stage1"), false);
             AddAssembly(holder, asset);
+            // Buildelevator.Startup ran when the component was added, with the default 2 stages and no Stage objects.
+            // Re-run it now so its first Update finds Stage0/Stage1 instead of creating new ones.
+            build.enabled = false;
+            build.enabled = true;
+        }
+
+        // ---- MoSim's edit-mode generation, run headless ----
+
+        // BuildFrame, BuildBumper, BuildAssembly and Buildelevator generate their objects in Update ([ExecuteAlways]),
+        // and GeneratePart spawns parts from InvokeRepeating(run). Neither runs in batch mode, and opening the prefab
+        // in the Editor runs them but doesn't mark it dirty, so nothing gets saved. Call the same methods here until the
+        // hierarchy stops changing (MoSimBuilder 2c1a4130).
+        static void RunEditorGeneration(GameObject root, StringBuilder report)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var run = typeof(GeneratePart).GetMethod("run", flags)
+                      ?? throw new Exception("MoSim's GeneratePart has no run() method any more; this builder needs updating.");
+            var builderTypes = new[] { typeof(BuildFrame), typeof(BuildBumper), typeof(BuildAssembly), typeof(Buildelevator) };
+            int last = -1, stable = 0, pass = 0;
+            for (; pass < 20 && stable < 2; pass++)
+            {
+                foreach (var t in builderTypes)
+                {
+                    var update = t.GetMethod("Update", flags | BindingFlags.DeclaredOnly)
+                                 ?? throw new Exception($"MoSim's {t.Name} has no Update() method any more; this builder needs updating.");
+                    foreach (var b in root.GetComponentsInChildren(t, true)) update.Invoke(b, null);
+                }
+                foreach (var g in root.GetComponentsInChildren<GeneratePart>(true)) run.Invoke(g, null);
+                int count = root.GetComponentsInChildren<Transform>(true).Length;
+                stable = count == last ? stable + 1 : 0;
+                last = count;
+            }
+            if (stable < 2) throw new Exception("MoSim's builders kept adding objects after 20 passes.");
+            report.AppendLine($"generation: {pass} passes, {last} objects");
+        }
+
+        // ---- materials ----
+
+        // MoSim renders with URP, and Collada materials import on the built-in Standard shader, which URP draws
+        // magenta. Make one URP Lit material per CAD color and remap the model's materials to them.
+        static void ApplyUrpMaterials(ModelImporter importer, string robot, StringBuilder report)
+        {
+            var lit = Shader.Find("Universal Render Pipeline/Lit")
+                      ?? throw new Exception("Can't find the shader \"Universal Render Pipeline/Lit\". Is this the MoSimBuilder project?");
+            var path = importer.assetPath;
+            // Start from the file's own materials: drop remaps from an earlier build.
+            var old = importer.GetExternalObjectMap();
+            if (old.Count > 0)
+            {
+                foreach (var key in old.Keys.ToList()) importer.RemoveRemap(key);
+                importer.SaveAndReimport();
+            }
+            var folder = $"Assets/cad2mosim/Generated/{robot}";
+            Directory.CreateDirectory(folder);
+            var embedded = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Material>().ToArray();
+            int translucent = 0;
+            foreach (var m in embedded)
+            {
+                var color = m.HasProperty("_Color") ? m.GetColor("_Color") : Color.white;
+                if (color.a < 0.99f) translucent++;
+                color.a = 1f; // CAD parts render opaque
+                var matPath = $"{folder}/{Path.GetFileNameWithoutExtension(path)}_{SafeName(m.name)}.mat";
+                var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                if (mat == null)
+                {
+                    mat = new Material(lit);
+                    AssetDatabase.CreateAsset(mat, matPath);
+                }
+                mat.shader = lit;
+                mat.SetColor("_BaseColor", color);
+                mat.SetFloat("_Smoothness", 0.3f);
+                EditorUtility.SetDirty(mat);
+                importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), m.name), mat);
+            }
+            AssetDatabase.SaveAssets();
+            importer.SaveAndReimport();
+            report.AppendLine($"  {embedded.Length} CAD colors -> URP Lit materials in {folder}" +
+                              (translucent > 0 ? $" ({translucent} were see-through in the file; made opaque)" : ""));
+        }
+
+        // ---- checks on the saved prefab ----
+
+        static void CheckSavedPrefab(string prefabPath, StringBuilder report)
+        {
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            var all = saved.GetComponentsInChildren<Transform>(true);
+            report.AppendLine($"--- saved prefab check: {new FileInfo(prefabPath).Length / 1024} KB, {all.Length} objects ---");
+            var dt = saved.transform.Find("driveTrain");
+            var problems = new List<string>();
+            foreach (var name in new[] { "driveTrain", "driveTrain/frameModel", "driveTrain/bumpers",
+                                         "driveTrain/lf", "driveTrain/rf", "driveTrain/lr", "driveTrain/rr" })
+                if (saved.transform.Find(name) == null) problems.Add("missing " + name);
+            void Count<T>(string label) where T : Component
+            {
+                int n = saved.GetComponentsInChildren<T>(true).Length;
+                report.AppendLine($"  {label}: {n}");
+            }
+            Count<ModuleBehaviour>("ModuleBehaviour");
+            Count<BuildBumper>("BuildBumper");
+            report.AppendLine($"  GeneratePart on driveTrain and frameModel: " +
+                              $"{(dt ? dt.GetComponents<GeneratePart>().Length : 0) + (dt && dt.Find("frameModel") ? dt.Find("frameModel").GetComponents<GeneratePart>().Length : 0)}");
+            Count<BoxCollider>("BoxCollider");
+            Count<MeshCollider>("MeshCollider");
+            Count<CapsuleCollider>("CapsuleCollider");
+            if (saved.GetComponentsInChildren<ModuleBehaviour>(true).Length != 4) problems.Add("expected 4 ModuleBehaviour");
+
+            // Every renderer must use a URP shader, or it draws magenta.
+            var shaders = new SortedDictionary<string, int>();
+            int nonUrp = 0;
+            foreach (var r in saved.GetComponentsInChildren<Renderer>(true))
+            foreach (var m in r.sharedMaterials)
+            {
+                var name = m == null ? "(no material)" : m.shader.name;
+                bool urp = m != null && (m.GetTag("RenderPipeline", false) == "UniversalPipeline"
+                                         || m.shader.name.StartsWith("Universal Render Pipeline/"));
+                if (!urp) { nonUrp++; name += "  <-- NOT URP"; }
+                shaders[name] = shaders.TryGetValue(name, out var n) ? n + 1 : 1;
+            }
+            report.AppendLine("  shaders in use:");
+            foreach (var kv in shaders) report.AppendLine($"    {kv.Value,5} x {kv.Key}");
+            if (nonUrp > 0) problems.Add($"{nonUrp} material slots don't use a URP shader");
+
+            // Opening the prefab in the Editor runs MoSim's builders again. They should find everything and add nothing.
+            var contents = PrefabUtility.LoadPrefabContents(prefabPath);
+            try
+            {
+                var reopen = new StringBuilder();
+                RunEditorGeneration(contents, reopen);
+                int after = contents.GetComponentsInChildren<Transform>(true).Length;
+                report.AppendLine($"  reopened and regenerated: {after} objects (saved: {all.Length})");
+                if (after != all.Length) problems.Add($"reopening the prefab changes it ({all.Length} -> {after} objects)");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+            report.AppendLine(problems.Count == 0 ? "  => OK: drivetrain saved, every renderer on URP"
+                                                  : "  => PROBLEMS: " + string.Join("; ", problems));
+            if (problems.Count > 0) throw new Exception("The saved prefab failed its check: " + string.Join("; ", problems));
         }
 
         // ---- checks ----
@@ -332,34 +485,23 @@ namespace Cad2Mosim
             report.AppendLine($"{label}: Unity min {F(b.min)} max {F(b.max)}  |  WPILib min {F(wmin)} max {F(wmax)}");
         }
 
-        static void ReportFloor(BuildFrame frame, StringBuilder report)
+        static void ReportFloor(GameObject root, StringBuilder report)
         {
-            // BuildFrame.Update puts the swerve modules at local y = 0 under driveTrain. Measure the module prefab
-            // itself so we know where the wheels touch the floor relative to the robot root.
-            var so = new SerializedObject(frame);
-            var moduleType = (ModuleType)so.FindProperty("moduleType").enumValueIndex;
-            var module = Resources.LoadAll<GameObject>("Swerve")
-                .FirstOrDefault(g => string.Equals(g.name, moduleType.ToString(), StringComparison.OrdinalIgnoreCase));
-            if (module == null)
+            // The wheels' colliders are what rest on the carpet in Play.
+            Physics.SyncTransforms();
+            var dt = root.transform.Find("driveTrain");
+            var wheels = dt == null ? Array.Empty<Collider>()
+                : new[] { "lf", "rf", "lr", "rr" }.Select(n => dt.Find(n)).Where(t => t != null)
+                    .SelectMany(t => t.GetComponentsInChildren<Collider>(true)).ToArray();
+            if (wheels.Length == 0)
             {
-                report.AppendLine($"floor: couldn't find swerve module {moduleType} in Resources/Swerve");
+                report.AppendLine("floor: no swerve module colliders found");
                 return;
             }
-            var inst = (GameObject)UnityEngine.Object.Instantiate(module);
-            Physics.SyncTransforms();
-            try
-            {
-                var rb = MeshBounds(inst.transform, inst.transform);
-                var cols = inst.GetComponentsInChildren<Collider>(true);
-                string colText = cols.Length == 0 ? "none"
-                    : F(cols.Select(c => c.bounds.min.y).Min()) + " (collider min y)";
-                report.AppendLine($"floor: swerve module {module.name}: renderer min y {rb.min.y:F4}, colliders: {colText}. " +
-                                  "The CAD floor is y = 0; if the wheels reach lower than 0, MoSim's robot rides that much higher.");
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(inst);
-            }
+            float wheelMin = wheels.Min(c => c.bounds.min.y);
+            var cad = MeshBounds(root.transform.Find("CAD Base"), root.transform);
+            report.AppendLine($"floor: swerve module colliders reach y = {F(wheelMin)}; the CAD's lowest point is y = {F(cad.min.y)}. " +
+                              $"When the wheels sit on the carpet, the CAD floor (y = 0) is {F(-wheelMin)} m above it.");
         }
 
         // ---- helpers ----
