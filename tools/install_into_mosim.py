@@ -21,7 +21,7 @@ def main(mosim: Path) -> int:
               "and Assets/Scripts/Builders/BuildElevator.cs there. Point me at the folder you cloned MoSimBuilder into.")
         return 2
     target = mosim / "Assets" / "cad2mosim"
-    for src in sorted(HERE.rglob("*.cs")):
+    for src in sorted(p for p in HERE.rglob("*") if p.suffix in (".cs", ".asmdef")):
         dst = target / src.relative_to(HERE)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)

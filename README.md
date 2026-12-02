@@ -21,7 +21,7 @@ You need a MoSimBuilder working copy and Unity **2023.2.22f1**, the version MoSi
    uv run tools/mosim_spike.py <cad2ascope robot folder> <out folder>
    ```
 
-2. Copy our Unity script into MoSimBuilder. It goes in `Assets/cad2mosim/`, so none of MoSim's own files change:
+2. Copy our Unity scripts into MoSimBuilder. It goes in `Assets/cad2mosim/`, so none of MoSim's own files change:
 
    ```bash
    uv run tools/install_into_mosim.py <MoSimBuilder folder>
@@ -39,7 +39,7 @@ You need a MoSimBuilder working copy and Unity **2023.2.22f1**, the version MoSi
 
    This copies the `.dae` files into `Assets/Resources/Parts/Assembly` as `MyRobot_base.dae` and so on, and writes `Assets/Resources/Robots/Rebuilt/MyRobot.prefab`: a `BuildFrame` drivetrain (generated and saved, ready to drive), the CAD base, and one `BuildElevator` per elevator with its CAD part riding `Stage1`. Each CAD color gets a URP Lit material in `Assets/cad2mosim/Generated/MyRobot/`. The report lists the hierarchy and where every part ended up, then reads the saved prefab back to check the drivetrain and that every renderer uses URP.
 
-4. In the Editor, open the field scene, pick **MyRobot** in the GameManager, and press Play. Drive with W/A/S/D and turn with J/L. Keys 1, 2 and 3 (or B, X and Y on a controller) send the elevator to stow, middle and high. On a Mac, connect an Xbox controller over Bluetooth: a wired one isn't recognized yet.
+4. In the Editor, open the field scene, pick **MyRobot** in the GameManager, and press Play. Drive with W/A/S/D and turn with J/L. Keys 1, 2 and 3 (or B, X and Y on a controller) send the elevator to stow, middle and high. On a Mac, an Xbox controller works over Bluetooth. A wired Xbox Series controller needs our layout script (`unity/Runtime/XboxWiredMacOS.cs`, copied in step 2), which hasn't been checked on a real controller yet: see [docs/findings.md](docs/findings.md).
 
 The robot files contain team CAD. Never commit them here or push them to MoSimBuilder.
 
