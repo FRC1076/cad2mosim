@@ -7,6 +7,11 @@ Everything here was read from MoSimBuilder's repository (default branch `Stable`
 - **The robot drives** in Play, and the elevator works. This was after his manual fixes to the first build, which the builder now makes itself (see below).
 - **Keyboard drive:** W, A, S and D move (`LeftStick`), and J and L turn (`RightStick` x). These are the bindings in `Assets/Resources/Controls/Builder.inputactions`.
 - **The Collada import negates X** (the headless measurement below, now also seen in Play).
+- **The rebuilt robot (ElevatorBot2, commit 9f5074b) plays with no hand fixes:** it drives, shows the CAD's real colors (no magenta), and the elevator moves to its set points. Bill pressed Play without opening the prefab first.
+- **Performance:** close to 100 FPS on the Rebuilt field. That was with about 300,000 robot triangles, while driving into the fuel, with the scene at about 7 million triangles in all.
+- **Height:** the CAD doesn't visibly float or sink, but a 5 cm gap is hard to judge by eye. It's still measured (0.0508 m, below), not confirmed.
+- **The drive mode follows the GameManager's camera** (`LoadMatch.cs`, `2c1a4130`): First Person is robot-relative, First Person Reversed is robot-relative and reversed, and Third Person and Driver Station are field-centric. In field-centric mode W drives away from the driver station, whichever way the robot faces. That's what Bill saw, so it doesn't test the robot's front.
+- **When the robot spawns,** its intake faces a side wall. Whether that's MoSim's spawn rotation for every robot, or a sign that our front is off by 90°, is not settled yet.
 
 ## MoSim Builder
 
