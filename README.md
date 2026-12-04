@@ -43,6 +43,42 @@ You need a MoSimBuilder working copy and Unity **2023.2.22f1**, the version MoSi
 
 The robot files contain team CAD. Never commit them here or push them to MoSimBuilder.
 
+## Windows setup
+
+**Untested on Windows so far.** `setup.ps1` sets up a Windows laptop with everything needed to go from a cad2ascope robot folder to pressing Play. It installs for your own Windows account, so it needs no administrator:
+
+- git (Git for Windows, through `winget` with `--scope user`)
+- uv (Astral's installer)
+- the Unity CLI (Unity's installer, into `%LOCALAPPDATA%\Unity\bin`)
+- Unity Editor 2023.2.22f1. If Unity's install folder isn't writable, the Editor goes into `%LOCALAPPDATA%\Unity\Editors`. No extra modules are needed to press Play.
+- a MoSimBuilder working copy (upstream `masonmm3/MoSimBuilder`, branch `Stable`, on a local branch `cad2mosim-local`)
+- this repo
+- our Unity scripts, copied into MoSimBuilder with `tools/install_into_mosim.py`
+
+1. Open PowerShell from the Start menu. Use a normal window, not "Run as administrator".
+2. Get the script. Either clone this repo and `cd` into it, or download `setup.ps1` from this repo on GitHub (Raw, then Save).
+3. Run it:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\setup.ps1
+   ```
+
+   It is safe to run again. Anything already installed is skipped. It never deletes anything and never updates a folder that's already there. The summary at the end lists what it did and what it skipped. If a step needs an administrator, it stops and says to ask a mentor.
+
+By default it puts `MoSimBuilder` next to this repo's folder, or in `%USERPROFILE%\GitHub` if you ran the script on its own. Use `-Root <folder>` to choose another place. Keep it out of OneDrive: Unity's `Library` folder runs to gigabytes.
+
+Two things are yours to decide, so the script only prints the commands:
+- signing in to Unity: `unity auth login`
+- the free Personal license: `unity license activate --personal --accept-eula`
+
+The script also runs `unity terms accept 2023.2.22f1`, which shows you the Unity Editor Software Terms and asks.
+
+Then follow **Try it** above, with these differences on Windows:
+- Drop the `PATH=...` part of the build command. That workaround is only for the Mac's x86_64 Package Manager and `/usr/bin/git`.
+- `unity` is on your PATH, so the command is `unity run <MoSimBuilder folder> -- -executeMethod ...`.
+
+One Windows rule: MoSimBuilder needs `com.domybest.mybox` from GitHub. Unity's Package Manager fetches it with the `git` on PATH when the Editor starts. So install git before you first open MoSimBuilder. If the Editor was already open when git arrived, close it, open a new PowerShell window, and start it again.
+
 ## License
 
 GPL-3.0, because the Unity scripts build on MoSimBuilder's GPL-3.0 classes. See [LICENSE](LICENSE). cad2ascope stays BSD-3, and this repo uses it only through its published output files, never by copying its code.
