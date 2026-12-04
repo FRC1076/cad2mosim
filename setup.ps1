@@ -28,6 +28,9 @@
     powershell -ExecutionPolicy Bypass -File .\setup.ps1
 #>
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Write-Host is on purpose: a student watches this run in a console, and the colors mark done/skipped/stopped.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
+    Justification = 'Interactive console script; colored status lines for students.')]
 [CmdletBinding()]
 param(
     [string]$Root,
@@ -58,7 +61,7 @@ function Write-Summary {
     foreach ($s in $script:Skipped) { Write-Host "   skipped: $s" -ForegroundColor DarkGray }
 }
 
-function Stop-Setup([string]$Text) {
+function Exit-Setup([string]$Text) {
     Write-Host ''
     Write-Host "STOPPED: $Text" -ForegroundColor Red
     Write-Summary
@@ -67,12 +70,12 @@ function Stop-Setup([string]$Text) {
     exit 1
 }
 
-function Stop-AskMentor([string]$Text) {
-    Stop-Setup "$Text`n   This step needs an administrator. Ask a mentor to do it, then run this script again."
+function Exit-AskMentor([string]$Text) {
+    Exit-Setup "$Text`n   This step needs an administrator. Ask a mentor to do it, then run this script again."
 }
 
 # Re-read PATH from the registry so programs installed a moment ago are found in this window.
-function Update-SessionPath {
+function Sync-SessionPath {
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $user = [Environment]::GetEnvironmentVariable('Path', 'User')
     $env:Path = "$machine;$user"
@@ -111,13 +114,13 @@ function Test-GitCheckout([string]$Dir) {
 Write-Step 'Checking this computer'
 
 if ($env:OS -ne 'Windows_NT') {
-    Stop-Setup 'This script is for Windows. On a Mac, follow "Try it" in README.md.'
+    Exit-Setup 'This script is for Windows. On a Mac, follow "Try it" in README.md.'
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Stop-Setup ('This window is running "as Administrator". Everything here installs for your own account, so it ' +
+    Exit-Setup ('This window is running "as Administrator". Everything here installs for your own account, so it ' +
         'must run in a normal window. Close this one, open PowerShell from the Start menu (not "Run as ' +
         'administrator"), and run the script again.')
 }
@@ -146,14 +149,14 @@ if (Test-Command git) {
     Add-Skipped "git is already installed ($((& git --version) -join ' '))"
 } else {
     if (-not (Test-Command winget)) {
-        Stop-AskMentor ('git isn''t installed, and winget (Microsoft''s "App Installer") isn''t on this computer ' +
+        Exit-AskMentor ('git isn''t installed, and winget (Microsoft''s "App Installer") isn''t on this computer ' +
             'to install it with.')
     }
     Write-Host '   Installing Git for Windows for your account only. winget may ask you to agree to its terms: type Y.'
     & winget install --id Git.Git --exact --source winget --scope user --silent
-    Update-SessionPath
+    Sync-SessionPath
     if (-not (Test-Command git)) {
-        Stop-AskMentor ('winget couldn''t install git for your account (exit code ' + $LASTEXITCODE + '). ' +
+        Exit-AskMentor ('winget couldn''t install git for your account (exit code ' + $LASTEXITCODE + '). ' +
             'Show a mentor the messages above.')
     }
     Add-Done "installed git ($((& git --version) -join ' '))"
@@ -162,15 +165,15 @@ if (Test-Command git) {
 # ---------------------------------------------------------------------------------------------------------
 Write-Step 'uv'
 
-if (-not (Test-Command uv)) { Update-SessionPath }
+if (-not (Test-Command uv)) { Sync-SessionPath }
 if (Test-Command uv) {
     Add-Skipped "uv is already installed ($((& uv --version) -join ' '))"
 } else {
     # Astral's documented Windows install line, run in its own PowerShell so it can't change this script.
     & powershell -NoProfile -ExecutionPolicy ByPass -Command 'irm https://astral.sh/uv/install.ps1 | iex'
-    Update-SessionPath
+    Sync-SessionPath
     if (-not (Test-Command uv)) {
-        Stop-Setup 'The uv installer didn''t finish. Check your internet connection and the messages above.'
+        Exit-Setup 'The uv installer didn''t finish. Check your internet connection and the messages above.'
     }
     Add-Done "installed uv ($((& uv --version) -join ' '))"
 }
@@ -178,16 +181,16 @@ if (Test-Command uv) {
 # ---------------------------------------------------------------------------------------------------------
 Write-Step 'Unity CLI'
 
-if (-not (Test-Command unity)) { Update-SessionPath }
+if (-not (Test-Command unity)) { Sync-SessionPath }
 if (Test-Command unity) {
     Add-Skipped "the Unity CLI is already installed ($((& unity --version) -join ' '))"
 } else {
     # The line Unity's CLI guide gives for Windows (`unity skill show`). It installs to
     # %LOCALAPPDATA%\Unity\bin and adds that folder to your own PATH.
     & powershell -NoProfile -ExecutionPolicy ByPass -Command 'irm https://unity.com/install.ps1 | iex'
-    Update-SessionPath
+    Sync-SessionPath
     if (-not (Test-Command unity)) {
-        Stop-Setup 'The Unity CLI installer didn''t finish. Check your internet connection and the messages above.'
+        Exit-Setup 'The Unity CLI installer didn''t finish. Check your internet connection and the messages above.'
     }
     Add-Done "installed the Unity CLI ($((& unity --version) -join ' '))"
 }
@@ -205,7 +208,7 @@ if ($editor.ExitCode -eq 0 -and $editor.Json -and $editor.Json.data.path) {
     if (-not $current -or -not (Test-Writable $current)) {
         Write-Host "   Unity's install folder ($current) isn't one your account can write to."
         & unity install-path --set $EditorDir
-        if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't point Unity's install folder at $EditorDir." }
+        if ($LASTEXITCODE -ne 0) { Exit-Setup "Couldn't point Unity's install folder at $EditorDir." }
         Add-Done "set Unity's Editor install folder to $EditorDir"
     }
     Write-Host '   Downloading and installing the Editor (about 3.3 GB). This takes a while.'
@@ -215,7 +218,7 @@ if ($editor.ExitCode -eq 0 -and $editor.Json -and $editor.Json.data.path) {
     $code = $LASTEXITCODE
     $editor = Invoke-UnityJson @('editors', 'path', $UnityVersion)
     if ($code -ne 0 -or $editor.ExitCode -ne 0) {
-        Stop-AskMentor ("Unity $UnityVersion didn't install (exit code $code). If the messages above mention " +
+        Exit-AskMentor ("Unity $UnityVersion didn't install (exit code $code). If the messages above mention " +
             'administrator rights, a UAC prompt, or something an admin must finish, that is the reason.')
     }
     Add-Done "installed Unity $UnityVersion ($($editor.Json.data.path))"
@@ -241,12 +244,12 @@ if ($inCheckout) {
 } elseif (Test-GitCheckout $Cad2mosimDir) {
     Add-Skipped "cad2mosim is already cloned ($Cad2mosimDir), left as it is"
 } elseif (Test-Path $Cad2mosimDir) {
-    Stop-Setup ("$Cad2mosimDir already exists but isn't a git checkout. Rename or move that folder, or run " +
+    Exit-Setup ("$Cad2mosimDir already exists but isn't a git checkout. Rename or move that folder, or run " +
         'the script with -Root pointing somewhere else.')
 } else {
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
     & git clone $Cad2mosimUrl $Cad2mosimDir
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't clone $Cad2mosimUrl. Check your internet connection." }
+    if ($LASTEXITCODE -ne 0) { Exit-Setup "Couldn't clone $Cad2mosimUrl. Check your internet connection." }
     Add-Done "cloned cad2mosim into $Cad2mosimDir"
 }
 
@@ -256,12 +259,12 @@ Write-Step 'MoSimBuilder'
 if (Test-GitCheckout $MosimDir) {
     Add-Skipped "MoSimBuilder is already cloned ($MosimDir), left as it is (not updated)"
 } elseif (Test-Path $MosimDir) {
-    Stop-Setup ("$MosimDir already exists but isn't a git checkout. Rename or move that folder, or run the " +
+    Exit-Setup ("$MosimDir already exists but isn't a git checkout. Rename or move that folder, or run the " +
         'script with -Root pointing somewhere else.')
 } else {
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
     & git clone --branch $MosimBranch $MosimUrl $MosimDir
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't clone $MosimUrl. Check your internet connection." }
+    if ($LASTEXITCODE -ne 0) { Exit-Setup "Couldn't clone $MosimUrl. Check your internet connection." }
     # Our scripts and robots go on a local branch, so the upstream branch stays as it came.
     & git -C $MosimDir switch -c $MosimLocalBranch
     Add-Done "cloned MoSimBuilder ($MosimBranch) into $MosimDir, on local branch $MosimLocalBranch"
@@ -274,7 +277,7 @@ if (Test-Path $versionFile) {
     if ($line) { $projectVersion = $line.Matches[0].Groups[1].Value }
 }
 if ($projectVersion -ne $UnityVersion) {
-    Stop-Setup ("MoSimBuilder now asks for Unity $projectVersion, but cad2mosim is set up for $UnityVersion. " +
+    Exit-Setup ("MoSimBuilder now asks for Unity $projectVersion, but cad2mosim is set up for $UnityVersion. " +
         'Don''t open it in another version (that upgrades the project). Tell a mentor so cad2mosim can be updated.')
 }
 
@@ -283,7 +286,7 @@ Write-Step 'cad2mosim scripts in MoSimBuilder'
 
 # Always copy: it is quick, and it brings MoSimBuilder up to date with this cad2mosim checkout.
 & uv run (Join-Path $Cad2mosimDir 'tools\install_into_mosim.py') $MosimDir
-if ($LASTEXITCODE -ne 0) { Stop-Setup 'Copying the cad2mosim scripts into MoSimBuilder failed. See the messages above.' }
+if ($LASTEXITCODE -ne 0) { Exit-Setup 'Copying the cad2mosim scripts into MoSimBuilder failed. See the messages above.' }
 Add-Done "copied cad2mosim's Unity scripts into $MosimDir\Assets\cad2mosim"
 
 # ---------------------------------------------------------------------------------------------------------
