@@ -17,8 +17,10 @@ HERE = Path(__file__).resolve().parent.parent / "unity"
 def main(mosim: Path) -> int:
     version = mosim / "ProjectSettings" / "ProjectVersion.txt"
     if not version.is_file() or not (mosim / "Assets" / "Scripts" / "Builders" / "BuildElevator.cs").is_file():
-        print(f"{mosim} doesn't look like a MoSimBuilder project: I can't find ProjectSettings/ProjectVersion.txt "
-              "and Assets/Scripts/Builders/BuildElevator.cs there. Point me at the folder you cloned MoSimBuilder into.")
+        print(
+            f"{mosim} doesn't look like a MoSimBuilder project: I can't find ProjectSettings/ProjectVersion.txt "
+            "and Assets/Scripts/Builders/BuildElevator.cs there. Point me at the folder you cloned MoSimBuilder into."
+        )
         return 2
     target = mosim / "Assets" / "cad2mosim"
     for src in sorted(HERE.rglob("*.cs")):

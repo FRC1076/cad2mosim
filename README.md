@@ -7,18 +7,26 @@ The pipeline has two halves:
 1. **cad2ascope** ([FRC1076/cad2ascope](https://github.com/FRC1076/cad2ascope), BSD-3) reads the Onshape URDF export. It finds the moving mechanisms (`j_` mates), puts the robot in the WPILib frame, and reduces the meshes.
 2. **cad2mosim** (this repo, GPL-3.0) turns that into MoSim Builder parts. It writes one Collada (`.dae`) model per mechanism, with its origin at the joint, and Unity editor scripts that build the robot prefab with MoSim's own `BuildElevator`, `BuildArm` and `BuildAssembly` components.
 
-Status: **early.** The spike (`tools/mosim_spike.py`) and the Unity builder (`unity/Editor/Cad2MosimRobotBuilder.cs`) have built one elevator robot in a headless Unity 2023.2.22f1 run. Nobody has pressed Play yet. See [docs/findings.md](docs/findings.md).
+Status: **early.** The converter (`src/cad2mosim/`) and the Unity builder (`unity/Editor/Cad2MosimRobotBuilder.cs`) have built one elevator robot in a headless Unity 2023.2.22f1 run. Nobody has pressed Play yet. See [docs/findings.md](docs/findings.md).
 
 Built by FRC Team 1076, Pioneer Robotics: PiHi Samurai.
 
+## In the browser
+
+The web page does the conversion in one step: drop in the zip Onshape exports, and download a zip for MoSim Builder. It all runs in the browser, so the CAD isn't uploaded and nothing needs installing except MoSim Builder itself. **[Directions](docs/web-page.md)** cover the export, the page, and building the robot in Unity.
+
+The page isn't published yet. To run it on your own computer, see [Run the page yourself](docs/web-page.md#run-the-page-yourself).
+
 ## Try it (elevator robots)
+
+This is the same conversion from the command line.
 
 You need a MoSimBuilder working copy and Unity **2023.2.22f1**, the version MoSimBuilder pins. Don't open MoSimBuilder in a newer Unity: it would upgrade the project.
 
 1. Convert the cad2ascope robot folder to MoSim parts:
 
    ```bash
-   uv run tools/mosim_spike.py <cad2ascope robot folder> <out folder>
+   uv run cad2mosim <cad2ascope robot folder> <out folder>
    ```
 
 2. Copy our Unity script into MoSimBuilder. It goes in `Assets/cad2mosim/`, so none of MoSim's own files change:
