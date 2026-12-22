@@ -70,3 +70,11 @@ The input is a cad2ascope robot folder: `manifest.json`, `model.glb` and `model_
 - **Package Manager needs an arm64 git on Apple silicon.** 2023.2.22f1's `UnityPackageManager` is an x86_64 binary, so it runs the x86_64 slice of `/usr/bin/git`. That slice fails to load the arm64-only `libxcrun`, and the git dependency `com.domybest.mybox` doesn't resolve, so Unity exits with code 1. Fix: put the Command Line Tools' arm64-only git first on PATH for the run:
   `PATH=/Library/Developer/CommandLineTools/usr/bin:$PATH ~/.unity/bin/unity run ...` (confirmed 2026-12-02). Opening the Editor from Unity Hub may hit the same problem.
 - **The first headless run** imports the whole project into `Library/`, which takes several minutes. Later runs take about a minute.
+
+## The web page (2026-12-22)
+
+- **It builds the same zip as desktop Python,** byte for byte, on the sample robot (`tests/test_web.py`, Pyodide 314.0.8 in Node). Tried by hand in the desktop app's browser too: a 300,000-triangle robot took 61 s.
+- **Mechanisms the Unity builder refuses stay in the model.** The builder stops at the first joint that isn't a vertical elevator attached straight to the robot. The converter joins those shapes to whatever they ride on, in the exported pose, so the robot still builds.
+- **Changes from the first spike:** parts keep the robot's axes instead of the joint's, because the builder places elevators with no rotation, so a rotated joint frame would have turned the part. Set point 0 is the bottom of the mate's limits, so a robot exported partway up keeps its whole travel. A Slider with no limits no longer crashes.
+- **Checked against the spike's output Unity accepted:** for that same elevator robot, the new files have the same Collada structure, the same bounds within 0.1 mm, the same placement, and 50 and 19 materials.
+- **Unverified:** a headless Unity build from one of the page's zips. On 2026-12-22 Unity refused to start: "User token expired". Signing in through Unity Hub fixes that.

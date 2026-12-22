@@ -6,7 +6,8 @@ cad2mosim brings an Onshape robot into MoSim Builder, the Unity FRC simulator, w
 
 1. `README.md`
 2. `docs/findings.md`: what MoSimBuilder's source and the first spike established, and what's still unverified.
-3. `tools/mosim_spike.py`: the spike that writes `.dae` parts and a placement file.
+3. `src/cad2mosim/convert.py`: the converter that writes `.dae` parts and a placement file (`tools/mosim_spike.py` is its old command).
+4. `docs/web-page.md`: how to use the web page (`web/`, built by `scripts/build-web.py`), run it, and restyle it.
 
 ## How we work
 
