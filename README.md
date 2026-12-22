@@ -54,3 +54,7 @@ The robot files contain team CAD. Never commit them here or push them to MoSimBu
 ## License
 
 GPL-3.0, because the Unity scripts build on MoSimBuilder's GPL-3.0 classes. See [LICENSE](LICENSE). cad2ascope stays BSD-3, and this repo uses it only through its published output files, never by copying its code.
+
+## AI assistance
+
+cad2mosim was built by [FRC Team 1076 PiHi Samurai](https://github.com/FRC1076) using [Claude Code](https://claude.com/claude-code). It is released under a [GPL-3.0 license](LICENSE), and is free for any team to use. Please don't use cad2mosim if you're uncomfortable using tools built with AI assistance.
