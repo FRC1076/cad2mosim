@@ -75,7 +75,7 @@ namespace Cad2Mosim
             var robot = SafeName(Path.GetFileName(folder.TrimEnd('/', '\\')));
             try
             {
-                var report = Build(folder, robot, "Rebuilt");
+                var report = Build(folder, robot, "Rebuilt", showMosimDrivetrain: false);
                 Debug.Log(report);
                 EditorUtility.DisplayDialog("cad2mosim", $"Built robot \"{robot}\". The report is in the Console.", "OK");
             }
@@ -94,7 +94,9 @@ namespace Cad2Mosim
                     "Tell me where the robot's files are: add -cad2mosimInput <folder> (the folder with placement.json).");
                 var robot = Arg("-cad2mosimRobot") ?? SafeName(Path.GetFileName(input.TrimEnd('/', '\\')));
                 var season = Arg("-cad2mosimSeason") ?? "Rebuilt";
-                var report = Build(input, SafeName(robot), season);
+                // Off by default: the CAD already has the robot's drivetrain and bumpers (issue #4).
+                bool showMosim = Environment.GetCommandLineArgs().Contains("-cad2mosimShowMosimDrivetrain");
+                var report = Build(input, SafeName(robot), season, showMosim);
                 Debug.Log(report);
                 var reportPath = Arg("-cad2mosimReport");
                 if (reportPath != null) File.WriteAllText(reportPath, report);
@@ -114,7 +116,7 @@ namespace Cad2Mosim
 
         // ---- the build ----
 
-        static string Build(string inputFolder, string robot, string season)
+        static string Build(string inputFolder, string robot, string season, bool showMosimDrivetrain)
         {
             var report = new StringBuilder();
             report.AppendLine("=== cad2mosim report ===");
@@ -172,6 +174,17 @@ namespace Cad2Mosim
                 //    frame, bumpers), so the saved prefab can drive without being opened and re-saved by hand.
                 RunEditorGeneration(root, report);
 
+                // 4b. The CAD already has the robot's drivetrain and bumpers, so MoSim's would show up twice (issue #4).
+                //     Keep MoSim's for driving and collisions, size its frame so its bumpers sit where the CAD's do,
+                //     and hide its meshes.
+                var cadFootprint = CadFootprint(root.transform.Find("CAD Base"), root.transform, report);
+                FitFrameToCad(root, frame, cadFootprint, report);
+                if (showMosimDrivetrain)
+                    report.AppendLine("MoSim's drivetrain meshes: shown (-cad2mosimShowMosimDrivetrain)");
+                else
+                    report.AppendLine($"MoSim's drivetrain meshes: hidden ({SetDrivetrainVisible(root, false)} renderers turned off; " +
+                                      "colliders and swerve modules kept)");
+
                 // 5. Report the hierarchy and where everything ended up.
                 report.AppendLine("--- hierarchy (local position / rotation) ---");
                 DumpHierarchy(root.transform, 0, report);
@@ -200,7 +213,7 @@ namespace Cad2Mosim
                 report.AppendLine($"--- prefab {(existed ? "replaced" : "written")}: {prefabPath} ---");
 
                 // 7. Read the saved file back and check it has what MoSim needs to play.
-                CheckSavedPrefab(prefabPath, report);
+                CheckSavedPrefab(prefabPath, report, showMosimDrivetrain, cadFootprint);
             }
             finally
             {
@@ -385,9 +398,116 @@ namespace Cad2Mosim
                               (translucent > 0 ? $" ({translucent} were see-through in the file; made opaque)" : ""));
         }
 
+        // ---- MoSim's drivetrain vs. the CAD's (issue #4) ----
+
+        const float BumperZoneTop = 0.20f; // m above the CAD floor; FRC bumpers sit below this
+
+        /// <summary>The CAD's bumper footprint: the horizontal extent (Unity X, Z) of the CAD base's vertices below
+        /// BumperZoneTop, so a part sticking out higher up doesn't count.</summary>
+        static Bounds CadFootprint(Transform cadBase, Transform space, StringBuilder report)
+        {
+            bool any = false;
+            var b = new Bounds();
+            foreach (var mf in cadBase.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf.sharedMesh == null) continue;
+                var m = space.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                foreach (var v in mf.sharedMesh.vertices)
+                {
+                    var p = m.MultiplyPoint3x4(v);
+                    if (p.y > BumperZoneTop) continue;
+                    if (!any) { b = new Bounds(p, Vector3.zero); any = true; }
+                    else b.Encapsulate(p);
+                }
+            }
+            if (!any) throw new StudentError("The robot's CAD has nothing within 0.2 m of the floor, so I can't find its bumpers. " +
+                                             "Check that ascope_origin sits on the floor in Onshape.");
+            report.AppendLine($"CAD footprint below {BumperZoneTop} m: width (X) {b.size.x:F4} m, length (Z) {b.size.z:F4} m, " +
+                              $"center ({b.center.x:F4}, {b.center.z:F4})");
+            if (Mathf.Abs(b.center.x) > 0.01f || Mathf.Abs(b.center.z) > 0.01f)
+                report.AppendLine("  warning: the CAD's bumpers aren't centered on ascope_origin; MoSim's frame is, so they'll be offset by the center above.");
+            return b;
+        }
+
+        /// <summary>The horizontal extent of MoSim's bumper colliders, computed from their shapes (works on prefab
+        /// contents too, where physics bounds aren't updated).</summary>
+        static Bounds BumperFootprint(Transform root)
+        {
+            var bumpers = root.Find("driveTrain/bumpers");
+            if (bumpers == null) throw new Exception("BuildFrame made no driveTrain/bumpers.");
+            bool any = false;
+            var b = new Bounds();
+            foreach (var c in bumpers.GetComponentsInChildren<Collider>(true))
+            {
+                Bounds local;
+                switch (c)
+                {
+                    case BoxCollider box: local = new Bounds(box.center, box.size); break;
+                    case MeshCollider mesh when mesh.sharedMesh != null: local = mesh.sharedMesh.bounds; break;
+                    case SphereCollider sph: local = new Bounds(sph.center, Vector3.one * sph.radius * 2); break;
+                    case CapsuleCollider cap: local = new Bounds(cap.center, Vector3.one * Mathf.Max(cap.radius * 2, cap.height)); break;
+                    default: continue;
+                }
+                var m = root.worldToLocalMatrix * c.transform.localToWorldMatrix;
+                for (int i = 0; i < 8; i++)
+                {
+                    var corner = local.center + Vector3.Scale(local.extents,
+                        new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                    var p = m.MultiplyPoint3x4(corner);
+                    if (!any) { b = new Bounds(p, Vector3.zero); any = true; }
+                    else b.Encapsulate(p);
+                }
+            }
+            if (!any) throw new Exception("MoSim's bumpers have no colliders.");
+            return b;
+        }
+
+        /// <summary>Set BuildFrame's frame size (in meters) so its bumpers' outside matches the CAD footprint. The bumper
+        /// depth is measured, not assumed: build once at the CAD size, see how far the bumpers reach past the frame,
+        /// and shrink the frame by that.</summary>
+        static void FitFrameToCad(GameObject root, BuildFrame frame, Bounds cad, StringBuilder report)
+        {
+            var target = new Vector2(cad.size.x, cad.size.z);
+            void SetFrame(Vector2 size)
+            {
+                var so = new SerializedObject(frame);
+                so.FindProperty("units").enumValueIndex = (int)Units.Meter;
+                so.FindProperty("frameSize").vector2Value = size;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                RunEditorGeneration(root, new StringBuilder());
+            }
+            SetFrame(target);
+            var first = BumperFootprint(root.transform);
+            var depth = new Vector2((first.size.x - target.x) / 2, (first.size.z - target.y) / 2);
+            if (depth.x <= 0 || depth.y <= 0 || depth.x > 0.2f || depth.y > 0.2f)
+                throw new Exception($"MoSim's bumpers reach an unexpected {depth.x:F4} / {depth.y:F4} m past the frame.");
+            var frameSize = target - 2 * depth;
+            SetFrame(frameSize);
+            var fit = BumperFootprint(root.transform);
+            report.AppendLine($"MoSim frame: {frameSize.x:F4} x {frameSize.y:F4} m (bumpers measured {depth.x:F4} / {depth.y:F4} m deep); " +
+                              $"its bumpers now span {fit.size.x:F4} x {fit.size.z:F4} m, the CAD's {target.x:F4} x {target.y:F4} m");
+        }
+
+        /// <summary>Turn MoSim's drivetrain meshes (swerve modules, frame tubes, bumpers) on or off. Colliders and
+        /// ModuleBehaviour aren't touched, so the robot still drives and collides the same.</summary>
+        static int SetDrivetrainVisible(GameObject root, bool visible)
+        {
+            var dt = root.transform.Find("driveTrain");
+            if (dt == null) return 0;
+            var renderers = dt.GetComponentsInChildren<Renderer>(true);
+            foreach (var r in renderers) r.enabled = visible;
+            return renderers.Length;
+        }
+
+        static int EnabledDrivetrainRenderers(Transform root)
+        {
+            var dt = root.Find("driveTrain");
+            return dt == null ? 0 : dt.GetComponentsInChildren<Renderer>(true).Count(r => r.enabled);
+        }
+
         // ---- checks on the saved prefab ----
 
-        static void CheckSavedPrefab(string prefabPath, StringBuilder report)
+        static void CheckSavedPrefab(string prefabPath, StringBuilder report, bool showMosimDrivetrain, Bounds cadFootprint)
         {
             var saved = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             var all = saved.GetComponentsInChildren<Transform>(true);
@@ -427,6 +547,15 @@ namespace Cad2Mosim
             foreach (var kv in shaders) report.AppendLine($"    {kv.Value,5} x {kv.Key}");
             if (nonUrp > 0) problems.Add($"{nonUrp} material slots don't use a URP shader");
 
+            // Issue #4: one visible drivetrain, and MoSim's bumper colliders where the CAD's bumpers are.
+            int shown = EnabledDrivetrainRenderers(saved.transform);
+            report.AppendLine($"  MoSim drivetrain renderers enabled: {shown}");
+            if (!showMosimDrivetrain && shown > 0) problems.Add($"{shown} of MoSim's drivetrain renderers are still visible");
+            var bumpers = BumperFootprint(saved.transform);
+            float dx = Mathf.Abs(bumpers.size.x - cadFootprint.size.x), dz = Mathf.Abs(bumpers.size.z - cadFootprint.size.z);
+            report.AppendLine($"  bumper colliders vs. CAD bumpers: width off by {dx:F4} m, length off by {dz:F4} m");
+            if (dx > 0.01f || dz > 0.01f) problems.Add("MoSim's bumper colliders don't match the CAD's bumpers within 1 cm");
+
             // Opening the prefab in the Editor runs MoSim's builders again. They should find everything and add nothing.
             var contents = PrefabUtility.LoadPrefabContents(prefabPath);
             try
@@ -434,14 +563,18 @@ namespace Cad2Mosim
                 var reopen = new StringBuilder();
                 RunEditorGeneration(contents, reopen);
                 int after = contents.GetComponentsInChildren<Transform>(true).Length;
-                report.AppendLine($"  reopened and regenerated: {after} objects (saved: {all.Length})");
+                int shownAfter = EnabledDrivetrainRenderers(contents.transform);
+                report.AppendLine($"  reopened and regenerated: {after} objects (saved: {all.Length}), " +
+                                  $"{shownAfter} drivetrain renderers enabled (saved: {shown})");
                 if (after != all.Length) problems.Add($"reopening the prefab changes it ({all.Length} -> {after} objects)");
+                if (shownAfter != shown) problems.Add("reopening the prefab makes MoSim's drivetrain visible again");
             }
             finally
             {
                 PrefabUtility.UnloadPrefabContents(contents);
             }
-            report.AppendLine(problems.Count == 0 ? "  => OK: drivetrain saved, every renderer on URP"
+            report.AppendLine(problems.Count == 0 ? "  => OK: drivetrain saved, every renderer on URP" +
+                                                    (showMosimDrivetrain ? ", MoSim's drivetrain shown on request" : ", one visible drivetrain")
                                                   : "  => PROBLEMS: " + string.Join("; ", problems));
             if (problems.Count > 0) throw new Exception("The saved prefab failed its check: " + string.Join("; ", problems));
         }
